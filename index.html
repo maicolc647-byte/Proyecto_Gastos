@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Finanzas por Sobres — MVP</title>
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <main class="app">
+    <!-- 1. Balance general -->
+    <header class="card balance-card">
+      <p class="eyebrow">Disponible del mes</p>
+      <h1 id="balance-total" class="balance-amount">$0</h1>
+
+      <div class="balance-stats">
+        <div class="stat">
+          <span class="stat-label">Ingresos</span>
+          <strong id="total-ingresos" class="stat-value is-income">+$0</strong>
+        </div>
+        <div class="stat">
+          <span class="stat-label">Gastos</span>
+          <strong id="total-gastos" class="stat-value is-expense">-$0</strong>
+        </div>
+      </div>
+    </header>
+
+    <!-- 2. Registro rápido -->
+    <section class="card" aria-labelledby="form-title">
+      <h2 id="form-title" class="section-title">Nuevo movimiento</h2>
+
+      <form id="transaction-form" class="tx-form">
+        <div class="type-toggle" role="group" aria-label="Tipo de movimiento">
+          <button type="button" class="type-btn is-active" data-type="gasto">- Gasto</button>
+          <button type="button" class="type-btn" data-type="ingreso">+ Ingreso</button>
+        </div>
+
+        <div class="field-row">
+          <label class="field">
+            <span>Monto (COP)</span>
+            <input
+              id="monto-input"
+              type="number"
+              inputmode="numeric"
+              min="1"
+              step="1"
+              placeholder="35000"
+              required
+            />
+          </label>
+
+          <label class="field">
+            <span>Sobre / Categoría</span>
+            <select id="categoria-select" required></select>
+          </label>
+        </div>
+
+        <label class="field">
+          <span>Descripción</span>
+          <input
+            id="descripcion-input"
+            type="text"
+            maxlength="80"
+            placeholder="Ej. Pago servicios, tarjeta, moto"
+          />
+        </label>
+
+        <button type="submit" class="btn-primary">Registrar movimiento</button>
+      </form>
+    </section>
+
+    <!-- 3. Tablero de sobres -->
+    <section class="card" aria-labelledby="sobres-title">
+      <div class="section-header">
+        <h2 id="sobres-title" class="section-title">Sobres mensuales</h2>
+        <button type="button" id="edit-budgets-btn" class="btn-ghost">Ajustar topes</button>
+      </div>
+
+      <form id="budgets-editor" class="budgets-editor" hidden></form>
+
+      <div id="sobres-grid" class="sobres-list"></div>
+    </section>
+
+    <!-- 4. Historial reciente -->
+    <section class="card" aria-labelledby="historial-title">
+      <div class="section-header">
+        <h2 id="historial-title" class="section-title">Movimientos recientes</h2>
+        <button type="button" id="clear-data-btn" class="btn-ghost is-danger-text">Limpiar</button>
+      </div>
+      <ul id="transactions-list" class="tx-list"></ul>
+    </section>
+  </main>
+
+  <script src="js/data.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
