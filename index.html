@@ -8,9 +8,12 @@
 </head>
 <body>
   <main class="app">
-    <!-- 1. Balance general -->
+        <!-- 1. Balance general -->
     <header class="card balance-card">
-      <p class="eyebrow">Disponible del mes</p>
+      <div class="balance-top">
+        <p class="eyebrow">Disponible del mes</p>
+        <input id="mes-filtro" type="month" class="month-input" aria-label="Seleccionar mes" />
+      </div>
       <h1 id="balance-total" class="balance-amount">$0</h1>
 
       <div class="balance-stats">
@@ -78,6 +81,8 @@
 
       <form id="budgets-editor" class="budgets-editor" hidden></form>
 
+      <div id="fijos-summary" class="fijos-summary"></div>
+
       <div id="sobres-grid" class="sobres-list"></div>
     </section>
 
@@ -85,7 +90,10 @@
     <section class="card" aria-labelledby="historial-title">
       <div class="section-header">
         <h2 id="historial-title" class="section-title">Movimientos recientes</h2>
-        <button type="button" id="clear-data-btn" class="btn-ghost is-danger-text">Limpiar</button>
+        <div class="section-actions">
+          <button type="button" id="export-csv-btn" class="btn-ghost">Exportar CSV</button>
+          <button type="button" id="clear-data-btn" class="btn-ghost is-danger-text">Limpiar</button>
+        </div>
       </div>
       <ul id="transactions-list" class="tx-list"></ul>
     </section>

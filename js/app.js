@@ -1,10 +1,14 @@
+const mesActual = new Date().toISOString().slice(0, 7);
+
 let estado = {
   tipoMovimiento: "gasto",
+  mesSeleccionado: mesActual,
   transacciones: leerTransacciones(),
   presupuestos: leerPresupuestos()
 };
 
 const el = {
+  mesFiltro: document.getElementById("mes-filtro"),
   balanceTotal: document.getElementById("balance-total"),
   totalIngresos: document.getElementById("total-ingresos"),
   totalGastos: document.getElementById("total-gastos"),
@@ -13,10 +17,12 @@ const el = {
   montoInput: document.getElementById("monto-input"),
   categoriaSelect: document.getElementById("categoria-select"),
   descripcionInput: document.getElementById("descripcion-input"),
+  fijosSummary: document.getElementById("fijos-summary"),
   sobresGrid: document.getElementById("sobres-grid"),
   editBudgetsBtn: document.getElementById("edit-budgets-btn"),
   budgetsEditor: document.getElementById("budgets-editor"),
   txList: document.getElementById("transactions-list"),
+  exportCsvBtn: document.getElementById("export-csv-btn"),
   clearDataBtn: document.getElementById("clear-data-btn")
 };
 
@@ -28,6 +34,8 @@ const formatCOP = (valor) =>
   }).format(valor);
 
 function poblarCategorias() {
+  if (!el.categoriaSelect) return;
+
   const fijos = CATEGORIAS.filter((c) => c.fijo);
   const variables = CATEGORIAS.filter((c) => !c.fijo);
 
@@ -48,7 +56,13 @@ function poblarCategorias() {
   el.categoriaSelect.appendChild(crearGrupo("Variables y ahorro", variables));
 }
 
-function calcularTotales() {
+function obtenerTransaccionesDelMes() {
+  return estado.transacciones.filter((tx) =>
+    (tx.fecha || "").startsWith(estado.mesSeleccionado)
+  );
+}
+
+function calcularTotales(txMes) {
   let ingresos = 0;
   let gastos = 0;
   const gastoPorCategoria = {};
@@ -57,7 +71,7 @@ function calcularTotales() {
     gastoPorCategoria[cat.id] = 0;
   });
 
-  estado.transacciones.forEach((tx) => {
+  txMes.forEach((tx) => {
     if (tx.tipo === "ingreso") {
       ingresos += tx.monto;
     } else if (tx.tipo === "gasto") {
@@ -68,11 +82,30 @@ function calcularTotales() {
     }
   });
 
+  const categoriasFijas = CATEGORIAS.filter((cat) => cat.fijo);
+  const pagadoFijos = categoriasFijas.reduce(
+    (acc, cat) => acc + (gastoPorCategoria[cat.id] || 0),
+    0
+  );
+  const presupuestadoFijos = categoriasFijas.reduce(
+    (acc, cat) => acc + (Number(estado.presupuestos[cat.id]) || 0),
+    0
+  );
+  const pendienteFijos = Math.max(presupuestadoFijos - pagadoFijos, 0);
+  const porcentajeFijos =
+    presupuestadoFijos > 0 ? Math.min((pagadoFijos / presupuestadoFijos) * 100, 100) : 0;
+
   return {
     ingresos,
     gastos,
     disponible: ingresos - gastos,
-    gastoPorCategoria
+    gastoPorCategoria,
+    fijos: {
+      pagado: pagadoFijos,
+      presupuestado: presupuestadoFijos,
+      pendiente: pendienteFijos,
+      porcentaje: porcentajeFijos
+    }
   };
 }
 
@@ -80,6 +113,29 @@ function renderBalance(totales) {
   el.balanceTotal.textContent = formatCOP(totales.disponible);
   el.totalIngresos.textContent = `+${formatCOP(totales.ingresos)}`;
   el.totalGastos.textContent = `-${formatCOP(totales.gastos)}`;
+}
+
+function renderResumenFijos(fijos) {
+  let estadoClase = "";
+  if (fijos.presupuestado > 0 && fijos.pagado / fijos.presupuestado > 0.9) {
+    estadoClase = "is-danger";
+  } else if (fijos.presupuestado > 0 && fijos.pagado / fijos.presupuestado > 0.7) {
+    estadoClase = "is-warning";
+  }
+
+  el.fijosSummary.innerHTML = `
+    <div class="fijos-top">
+      <span>Gastos fijos del mes</span>
+      <strong>${Math.round(fijos.porcentaje)}% cubierto</strong>
+    </div>
+    <div class="fijos-amounts">
+      <strong>${formatCOP(fijos.pagado)} / ${formatCOP(fijos.presupuestado)}</strong>
+      <span class="fijos-pending">Pendiente: ${formatCOP(fijos.pendiente)}</span>
+    </div>
+    <div class="progress-track">
+      <div class="progress-fill ${estadoClase}" style="width: ${fijos.porcentaje}%"></div>
+    </div>
+  `;
 }
 
 function renderSobres(gastoPorCategoria) {
@@ -146,17 +202,17 @@ function renderEditorTopes() {
   });
 }
 
-function renderTransacciones() {
+function renderTransacciones(txMes) {
   el.txList.innerHTML = "";
 
-  if (estado.transacciones.length === 0) {
-    el.txList.innerHTML = `<li class="tx-empty">Aún no hay movimientos registrados.</li>`;
+  if (txMes.length === 0) {
+    el.txList.innerHTML = `<li class="tx-empty">No hay movimientos en ${estado.mesSeleccionado}.</li>`;
     return;
   }
 
   const categoriaMap = Object.fromEntries(CATEGORIAS.map((c) => [c.id, c.label]));
 
-  estado.transacciones.forEach((tx) => {
+  txMes.forEach((tx) => {
     const li = document.createElement("li");
     li.className = "tx-item";
     const signo = tx.tipo === "ingreso" ? "+" : "-";
@@ -178,10 +234,63 @@ function renderTransacciones() {
 }
 
 function renderTodo() {
-  const totales = calcularTotales();
+  const txMes = obtenerTransaccionesDelMes();
+  const totales = calcularTotales(txMes);
   renderBalance(totales);
+  renderResumenFijos(totales.fijos);
   renderSobres(totales.gastoPorCategoria);
-  renderTransacciones();
+  renderTransacciones(txMes);
+}
+
+function escaparCsv(valor) {
+  const texto = String(valor ?? "").replace(/"/g, '""');
+  return `"${texto}"`;
+}
+
+function exportarCsvMes() {
+  const txMes = obtenerTransaccionesDelMes();
+  if (txMes.length === 0) {
+    alert(`No hay movimientos en ${estado.mesSeleccionado} para exportar.`);
+    return;
+  }
+
+  const sep = ";";
+  const categoriaMap = Object.fromEntries(CATEGORIAS.map((c) => [c.id, c.label]));
+  const encabezados = [
+    "ID",
+    "Fecha",
+    "Tipo",
+    "Categoria",
+    "Tipo_Categoria",
+    "Descripcion",
+    "Monto_COP"
+  ];
+
+  const filas = txMes.map((tx) => {
+    const catObj = CATEGORIAS.find((c) => c.id === tx.categoria);
+    const tipoCategoria = catObj ? (catObj.fijo ? "Fijo" : "Variable/Ahorro") : "";
+    return [
+      escaparCsv(tx.id),
+      escaparCsv(tx.fecha),
+      escaparCsv(tx.tipo),
+      escaparCsv(categoriaMap[tx.categoria] || tx.categoria),
+      escaparCsv(tipoCategoria),
+      escaparCsv(tx.descripcion || ""),
+      Number(tx.monto) || 0
+    ].join(sep);
+  });
+
+  const contenidoCsv = "\uFEFF" + [encabezados.join(sep), ...filas].join("\r\n");
+  const blob = new Blob([contenidoCsv], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+
+  const enlace = document.createElement("a");
+  enlace.href = url;
+  enlace.download = `finanzas-${estado.mesSeleccionado}.csv`;
+  document.body.appendChild(enlace);
+  enlace.click();
+  enlace.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 // Eventos
@@ -249,6 +358,10 @@ el.txList.addEventListener("click", (e) => {
   renderTodo();
 });
 
+if (el.exportCsvBtn) {
+  el.exportCsvBtn.addEventListener("click", exportarCsvMes);
+}
+
 el.clearDataBtn.addEventListener("click", () => {
   if (!confirm("¿Borrar todas las transacciones guardadas en este navegador?")) return;
   estado.transacciones = [];
@@ -256,6 +369,17 @@ el.clearDataBtn.addEventListener("click", () => {
   renderTodo();
 });
 
+if (el.mesFiltro) {
+  el.mesFiltro.addEventListener("change", (e) => {
+    if (!e.target.value) return;
+    estado.mesSeleccionado = e.target.value;
+    renderTodo();
+  });
+}
+
 // Arranque
 poblarCategorias();
+if (el.mesFiltro) {
+  el.mesFiltro.value = estado.mesSeleccionado;
+}
 renderTodo();
