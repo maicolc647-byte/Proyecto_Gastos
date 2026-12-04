@@ -1,10 +1,12 @@
+const API_BASE = "http://localhost:8080/api";
 const mesActual = new Date().toISOString().slice(0, 7);
 
 let estado = {
   tipoMovimiento: "gasto",
   mesSeleccionado: mesActual,
-  transacciones: leerTransacciones(),
-  presupuestos: leerPresupuestos()
+  categorias: [],
+  resumen: [],
+  transacciones: []
 };
 
 const el = {
@@ -31,66 +33,75 @@ const formatCOP = (valor) =>
     style: "currency",
     currency: "COP",
     maximumFractionDigits: 0
-  }).format(valor);
+  }).format(Number(valor) || 0);
+
+async function apiFetch(ruta, opciones = {}) {
+  const resp = await fetch(`${API_BASE}${ruta}`, {
+    headers: {
+      "Content-Type": "application/json",
+      ...(opciones.headers || {})
+    },
+    ...opciones
+  });
+
+  if (resp.status === 204) {
+    return null;
+  }
+
+  const texto = await resp.text();
+  let datos = null;
+  try {
+    datos = texto ? JSON.parse(texto) : null;
+  } catch {
+    datos = texto;
+  }
+
+  if (!resp.ok) {
+    const detalle =
+      datos && typeof datos === "object"
+        ? datos.message || datos.error || JSON.stringify(datos)
+        : datos || `Error HTTP ${resp.status}`;
+    throw new Error(detalle);
+  }
+
+  return datos;
+}
 
 function poblarCategorias() {
   if (!el.categoriaSelect) return;
 
-  const fijos = CATEGORIAS.filter((c) => c.fijo);
-  const variables = CATEGORIAS.filter((c) => !c.fijo);
+  const fijos = estado.categorias.filter((c) => Boolean(c.esFijo));
+  const variables = estado.categorias.filter((c) => !Boolean(c.esFijo));
 
   const crearGrupo = (titulo, items) => {
     const optgroup = document.createElement("optgroup");
     optgroup.label = titulo;
     items.forEach((cat) => {
       const option = document.createElement("option");
-      option.value = cat.id;
-      option.textContent = cat.label;
+      option.value = cat.idCategoria;
+      option.textContent = cat.nombre;
       optgroup.appendChild(option);
     });
     return optgroup;
   };
 
   el.categoriaSelect.innerHTML = "";
-  el.categoriaSelect.appendChild(crearGrupo("Gastos fijos", fijos));
-  el.categoriaSelect.appendChild(crearGrupo("Variables y ahorro", variables));
+  if (fijos.length) el.categoriaSelect.appendChild(crearGrupo("Gastos fijos", fijos));
+  if (variables.length) el.categoriaSelect.appendChild(crearGrupo("Variables y ahorro", variables));
 }
 
-function obtenerTransaccionesDelMes() {
-  return estado.transacciones.filter((tx) =>
-    (tx.fecha || "").startsWith(estado.mesSeleccionado)
-  );
-}
-
-function calcularTotales(txMes) {
+function calcularTotales() {
   let ingresos = 0;
   let gastos = 0;
-  const gastoPorCategoria = {};
 
-  CATEGORIAS.forEach((cat) => {
-    gastoPorCategoria[cat.id] = 0;
+  estado.resumen.forEach((sobre) => {
+    ingresos += Number(sobre.totalIngresos) || 0;
+    gastos += Number(sobre.totalGastos) || 0;
   });
 
-  txMes.forEach((tx) => {
-    if (tx.tipo === "ingreso") {
-      ingresos += tx.monto;
-    } else if (tx.tipo === "gasto") {
-      gastos += tx.monto;
-      if (gastoPorCategoria[tx.categoria] !== undefined) {
-        gastoPorCategoria[tx.categoria] += tx.monto;
-      }
-    }
-  });
-
-  const categoriasFijas = CATEGORIAS.filter((cat) => cat.fijo);
-  const pagadoFijos = categoriasFijas.reduce(
-    (acc, cat) => acc + (gastoPorCategoria[cat.id] || 0),
-    0
-  );
-  const presupuestadoFijos = categoriasFijas.reduce(
-    (acc, cat) => acc + (Number(estado.presupuestos[cat.id]) || 0),
-    0
-  );
+  const sobresFijos = estado.resumen.filter((sobre) => Boolean(sobre.esFijo));
+  const pagadoFijos = sobresFijos.reduce((acc, s) => acc + (Number(s.totalGastos) || 0), 0);
+  const presupuestadoFijos = sobresFijos.reduce((acc, s) => acc + (Number(s.topeMonto) || 0), 0);
   const pendienteFijos = Math.max(presupuestadoFijos - pagadoFijos, 0);
   const porcentajeFijos =
     presupuestadoFijos > 0 ? Math.min((pagadoFijos / presupuestadoFijos) * 100, 100) : 0;
@@ -99,7 +110,6 @@ function calcularTotales(txMes) {
     ingresos,
     gastos,
     disponible: ingresos - gastos,
-    gastoPorCategoria,
     fijos: {
       pagado: pagadoFijos,
       presupuestado: presupuestadoFijos,
@@ -138,12 +148,12 @@ function renderResumenFijos(fijos) {
   `;
 }
 
-function renderSobres(gastoPorCategoria) {
+function renderSobres() {
   el.sobresGrid.innerHTML = "";
 
-  CATEGORIAS.forEach((cat) => {
-    const gastado = gastoPorCategoria[cat.id] || 0;
-    const tope = Number(estado.presupuestos[cat.id]) || 0;
+  estado.resumen.forEach((sobre) => {
+    const gastado = Number(sobre.totalGastos) || 0;
+    const tope = Number(sobre.topeMonto) || 0;
     const porcentaje = tope > 0 ? Math.min((gastado / tope) * 100, 100) : 0;
 
     let estadoClase = "";
@@ -157,7 +167,7 @@ function renderSobres(gastoPorCategoria) {
     item.className = "sobre-item";
     item.innerHTML = `
       <div class="sobre-meta">
-        <span>${cat.label}${cat.fijo ? " · Fijo" : ""}</span>
+        <span>${sobre.nombre}${sobre.esFijo ? " · Fijo" : ""}</span>
         <strong>${formatCOP(gastado)} / ${formatCOP(tope)}</strong>
       </div>
       <div class="progress-track">
@@ -171,19 +181,19 @@ function renderSobres(gastoPorCategoria) {
 function renderEditorTopes() {
   el.budgetsEditor.innerHTML = "";
 
-  CATEGORIAS.forEach((cat) => {
+  estado.resumen.forEach((sobre) => {
     const fila = document.createElement("div");
     fila.className = "budget-row";
     fila.innerHTML = `
-      <label for="budget-${cat.id}">${cat.label}</label>
+      <label for="budget-${sobre.idCategoria}">${sobre.nombre}</label>
       <input
-        id="budget-${cat.id}"
-        name="${cat.id}"
+        id="budget-${sobre.idCategoria}"
+        name="${sobre.idCategoria}"
         type="number"
         inputmode="numeric"
         min="0"
         step="1000"
-        value="${Number(estado.presupuestos[cat.id]) || 0}"
+        value="${Number(sobre.topeMonto) || 0}"
       />
     `;
     el.budgetsEditor.appendChild(fila);
@@ -202,22 +212,20 @@ function renderEditorTopes() {
   });
 }
 
-function renderTransacciones(txMes) {
+function renderTransacciones() {
   el.txList.innerHTML = "";
 
-  if (txMes.length === 0) {
+  if (!estado.transacciones.length) {
     el.txList.innerHTML = `<li class="tx-empty">No hay movimientos en ${estado.mesSeleccionado}.</li>`;
     return;
   }
 
-  const categoriaMap = Object.fromEntries(CATEGORIAS.map((c) => [c.id, c.label]));
-
-  txMes.forEach((tx) => {
+  estado.transacciones.forEach((tx) => {
     const li = document.createElement("li");
     li.className = "tx-item";
     const signo = tx.tipo === "ingreso" ? "+" : "-";
     const colorClase = tx.tipo === "ingreso" ? "is-income" : "is-expense";
-    const nombreCat = categoriaMap[tx.categoria] || tx.categoria;
+    const nombreCat = tx.categoria?.nombre || "Categoría";
 
     li.innerHTML = `
       <div>
@@ -226,7 +234,7 @@ function renderTransacciones(txMes) {
       </div>
       <div class="tx-right">
         <strong class="${colorClase}">${signo}${formatCOP(tx.monto)}</strong>
-        <button type="button" class="tx-delete" data-id="${tx.id}" aria-label="Eliminar movimiento">×</button>
+        <button type="button" class="tx-delete" data-id="${tx.idTransaccion}" aria-label="Eliminar movimiento">×</button>
       </div>
     `;
     el.txList.appendChild(li);
@@ -234,12 +242,23 @@ function renderTransacciones(txMes) {
 }
 
 function renderTodo() {
-  const txMes = obtenerTransaccionesDelMes();
-  const totales = calcularTotales(txMes);
+  const totales = calcularTotales();
   renderBalance(totales);
   renderResumenFijos(totales.fijos);
-  renderSobres(totales.gastoPorCategoria);
-  renderTransacciones(txMes);
+  renderSobres();
+  renderTransacciones();
+}
+
+async function cargarDatosMes() {
+  const query = `?anioMes=${encodeURIComponent(estado.mesSeleccionado)}`;
+  const [resumen, transacciones] = await Promise.all([
+    apiFetch(`/resumen${query}`),
+    apiFetch(`/transacciones${query}`)
+  ]);
+
+  estado.resumen = Array.isArray(resumen) ? resumen : [];
+  estado.transacciones = Array.isArray(transacciones) ? transacciones : [];
+  renderTodo();
 }
 
 function escaparCsv(valor) {
@@ -248,14 +267,12 @@ function escaparCsv(valor) {
 }
 
 function exportarCsvMes() {
-  const txMes = obtenerTransaccionesDelMes();
-  if (txMes.length === 0) {
+  if (estado.transacciones.length === 0) {
     alert(`No hay movimientos en ${estado.mesSeleccionado} para exportar.`);
     return;
   }
 
   const sep = ";";
-  const categoriaMap = Object.fromEntries(CATEGORIAS.map((c) => [c.id, c.label]));
   const encabezados = [
     "ID",
     "Fecha",
@@ -266,14 +283,14 @@ function exportarCsvMes() {
     "Monto_COP"
   ];
 
-  const filas = txMes.map((tx) => {
-    const catObj = CATEGORIAS.find((c) => c.id === tx.categoria);
-    const tipoCategoria = catObj ? (catObj.fijo ? "Fijo" : "Variable/Ahorro") : "";
+  const filas = estado.transacciones.map((tx) => {
+    const catObj = tx.categoria || {};
+    const tipoCategoria = catObj.esFijo ? "Fijo" : "Variable/Ahorro";
     return [
-      escaparCsv(tx.id),
+      escaparCsv(tx.idTransaccion),
       escaparCsv(tx.fecha),
       escaparCsv(tx.tipo),
-      escaparCsv(categoriaMap[tx.categoria] || tx.categoria),
+      escaparCsv(catObj.nombre || ""),
       escaparCsv(tipoCategoria),
       escaparCsv(tx.descripcion || ""),
       Number(tx.monto) || 0
@@ -302,27 +319,34 @@ el.typeButtons.forEach((btn) => {
   });
 });
 
-el.form.addEventListener("submit", (e) => {
+el.form.addEventListener("submit", async (e) => {
   e.preventDefault();
   const monto = Number(el.montoInput.value);
-  if (!Number.isFinite(monto) || monto <= 0) return;
+  const idCategoria = Number(el.categoriaSelect.value);
+  if (!Number.isFinite(monto) || monto <= 0 || !idCategoria) return;
 
-  const nuevaTx = {
-    id: Date.now(),
-    tipo: estado.tipoMovimiento,
-    monto,
-    categoria: el.categoriaSelect.value,
-    descripcion: el.descripcionInput.value.trim(),
-    fecha: new Date().toISOString().slice(0, 10)
-  };
+  const hoy = new Date().toISOString().slice(0, 10);
+  const fecha = hoy.startsWith(estado.mesSeleccionado) ? hoy : `${estado.mesSeleccionado}-01`;
 
-  estado.transacciones.unshift(nuevaTx);
-  guardarTransacciones(estado.transacciones);
+  try {
+    await apiFetch("/transacciones", {
+      method: "POST",
+      body: JSON.stringify({
+        idCategoria,
+        tipo: estado.tipoMovimiento,
+        monto,
+        descripcion: el.descripcionInput.value.trim(),
+        fecha
+      })
+    });
 
-  el.montoInput.value = "";
-  el.descripcionInput.value = "";
-  el.montoInput.focus();
-  renderTodo();
+    el.montoInput.value = "";
+    el.descripcionInput.value = "";
+    el.montoInput.focus();
+    await cargarDatosMes();
+  } catch (err) {
+    alert(`Error al registrar movimiento: ${err.message}`);
+  }
 });
 
 el.editBudgetsBtn.addEventListener("click", () => {
@@ -333,53 +357,87 @@ el.editBudgetsBtn.addEventListener("click", () => {
   el.budgetsEditor.hidden = !seraVisible;
 });
 
-el.budgetsEditor.addEventListener("submit", (e) => {
+el.budgetsEditor.addEventListener("submit", async (e) => {
   e.preventDefault();
   const formData = new FormData(el.budgetsEditor);
-  const actualizados = { ...estado.presupuestos };
 
-  CATEGORIAS.forEach((cat) => {
-    const val = Number(formData.get(cat.id));
-    actualizados[cat.id] = Number.isFinite(val) && val >= 0 ? val : 0;
-  });
+  try {
+    for (const sobre of estado.resumen) {
+      const val = Number(formData.get(String(sobre.idCategoria)));
+      const topeMonto = Number.isFinite(val) && val >= 0 ? val : 0;
 
-  estado.presupuestos = actualizados;
-  guardarPresupuestos(estado.presupuestos);
-  el.budgetsEditor.hidden = true;
-  renderTodo();
+      await apiFetch("/presupuestos", {
+        method: "POST",
+        body: JSON.stringify({
+          idCategoria: sobre.idCategoria,
+          anioMes: estado.mesSeleccionado,
+          topeMonto
+        })
+      });
+    }
+
+    el.budgetsEditor.hidden = true;
+    await cargarDatosMes();
+  } catch (err) {
+    alert(`Error al guardar topes: ${err.message}`);
+  }
 });
 
-el.txList.addEventListener("click", (e) => {
+el.txList.addEventListener("click", async (e) => {
   const btn = e.target.closest(".tx-delete");
   if (!btn) return;
   const id = Number(btn.dataset.id);
-  estado.transacciones = estado.transacciones.filter((tx) => tx.id !== id);
-  guardarTransacciones(estado.transacciones);
-  renderTodo();
+
+  try {
+    await apiFetch(`/transacciones/${id}`, { method: "DELETE" });
+    await cargarDatosMes();
+  } catch (err) {
+    alert(`Error al eliminar movimiento: ${err.message}`);
+  }
 });
 
 if (el.exportCsvBtn) {
   el.exportCsvBtn.addEventListener("click", exportarCsvMes);
 }
 
-el.clearDataBtn.addEventListener("click", () => {
-  if (!confirm("¿Borrar todas las transacciones guardadas en este navegador?")) return;
-  estado.transacciones = [];
-  guardarTransacciones(estado.transacciones);
-  renderTodo();
+el.clearDataBtn.addEventListener("click", async () => {
+  if (!estado.transacciones.length) return;
+  if (!confirm(`¿Borrar los ${estado.transacciones.length} movimientos de ${estado.mesSeleccionado} en la base de datos?`)) {
+    return;
+  }
+
+  try {
+    for (const tx of estado.transacciones) {
+      await apiFetch(`/transacciones/${tx.idTransaccion}`, { method: "DELETE" });
+    }
+    await cargarDatosMes();
+  } catch (err) {
+    alert(`Error al limpiar movimientos: ${err.message}`);
+  }
 });
 
 if (el.mesFiltro) {
-  el.mesFiltro.addEventListener("change", (e) => {
+  el.mesFiltro.addEventListener("change", async (e) => {
     if (!e.target.value) return;
     estado.mesSeleccionado = e.target.value;
-    renderTodo();
+    await cargarDatosMes();
   });
 }
 
 // Arranque
-poblarCategorias();
-if (el.mesFiltro) {
-  el.mesFiltro.value = estado.mesSeleccionado;
+async function iniciar() {
+  if (el.mesFiltro) {
+    el.mesFiltro.value = estado.mesSeleccionado;
+  }
+
+  try {
+    const cats = await apiFetch("/categorias");
+    estado.categorias = Array.isArray(cats) ? cats : [];
+    poblarCategorias();
+    await cargarDatosMes();
+  } catch (err) {
+    alert(`No se pudo conectar con http://localhost:8080/api: ${err.message}`);
+  }
 }
-renderTodo();
+
+iniciar();
